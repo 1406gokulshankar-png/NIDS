@@ -10,7 +10,7 @@ libraries = ["pandas", "numpy", "sklearn", "flask",
 for name in libraries:
     try:
         module = __import__(name)
-        version = getattr(module, "__version__", "unknown version")
+        version = getattr(module, "__version__", "unknown version") if module.__name__ not in ("flask", "flask_sqlalchemy") else "installed"
         print(f"OK    {name} ({version})")
     except ImportError:
         print(f"FAIL  {name} is NOT installed")

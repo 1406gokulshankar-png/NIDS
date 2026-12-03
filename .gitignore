@@ -1,29 +1,25 @@
-# Virtual environments
+# Python virtual environments
 venv/
 venv_old/
-.venv/
+env/
 
 # Python cache
 __pycache__/
-*.pyc
+*.py[cod]
 
 # Database
+nids.db
 *.db
-*.sqlite
-*.sqlite3
 
-# Raw datasets
-data/
-NSL_KDD-master/
-**/NSL_KDD-master/
-KDDTrain*.txt
-KDDTest*.txt
-KDDTrain*.csv
-KDDTest*.csv
+# Generated evaluation files
+evaluation.json
+feedback_result.json
 
-# Temporary files
-*.log
-replay_out.txt
+# Model backups
+models/backup/
+
+# Environment variables
+.env
 
 # IDE
 .vscode/

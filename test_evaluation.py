@@ -34,5 +34,5 @@ def test_evaluate_counts():
 
 
 if __name__ == "__main__":
-    test_evaluation_counts = test_evaluate_counts()
+    test_evaluate_counts()
     print("test_evaluation: all checks passed")

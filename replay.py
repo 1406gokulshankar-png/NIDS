@@ -16,6 +16,7 @@ from app import app                      # our Flask app (gives access to the da
 from database import db, Alert, ReplayLog          # NEW: ReplayLog added
 from severity import compute_severity
 from evaluation import evaluate, print_summary, save_evaluation   # NEW
+from response import fake_source_ip
 
 # ---- Settings you can change from the command line ----
 parser = argparse.ArgumentParser()
@@ -153,6 +154,7 @@ with app.app_context():
                 anomaly_score=score,
                 severity=severity,
                 test_row_index=int(i),
+                source_ip=fake_source_ip(int(i)),
             )
             db.session.add(alert)
             db.session.commit()

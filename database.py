@@ -12,7 +12,7 @@ db = SQLAlchemy()
 class Alert(db.Model):
     """One row = one alert raised by the system."""
     __tablename__ = "alerts"
-
+    source_ip = db.Column(db.String(45))   # long enough for IPv4 or IPv6
     id = db.Column(db.Integer, primary_key=True)          # auto-numbered 1, 2, 3...
     timestamp = db.Column(
         db.DateTime,
