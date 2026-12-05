@@ -32,6 +32,34 @@ ATTACK_CATEGORY = {
 }
 
 
+# ---------------- CIC-IDS2017 labels ----------------
+# CIC-IDS2017 label                          -> our category
+#   BENIGN                                   -> Normal
+#   DoS Hulk / DoS GoldenEye / ... , DDoS    -> DoS
+#   PortScan                                 -> Probe
+#   FTP-Patator, SSH-Patator, Web Attack*,
+#   Bot                                      -> R2L
+#   Infiltration, Heartbleed                 -> U2R
+# These are the closest of our old categories, not an exact fit (for example, a botnet
+# or an SQL injection is not really "remote to local" in the NSL-KDD sense).
+def cic_category(label):
+    """Category for one CIC-IDS2017 label, or None if we don't know the label.
+    We match on the START of the label because the "Web Attack" labels contain an odd
+    dash character that changes with the file's text encoding."""
+    text = str(label).strip().lower()
+    if text == "benign":
+        return "Normal"
+    if text.startswith(("dos", "ddos")):
+        return "DoS"
+    if text == "portscan":
+        return "Probe"
+    if text.startswith(("ftp-patator", "ssh-patator", "web attack")) or text == "bot":
+        return "R2L"
+    if text in ("infiltration", "heartbleed"):
+        return "U2R"
+    return None
+
+
 # ---------------- NEW (Feature 4): MITRE ATT&CK mapping ----------------
 # A category-level, approximate mapping to the closest ATT&CK technique.
 # NSL-KDD categories are broad, so this is the closest match, not an exact one.

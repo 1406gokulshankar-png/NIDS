@@ -227,6 +227,45 @@ python test_response.py
 
 Each prints `all checks passed`. None of them needs the internet, an API key or administrator rights.
 
+## Phase 1: training on CIC-IDS2017
+
+NSL-KDD mode is unchanged and is still the default. CIC-IDS2017 is a second source.
+
+1. Put the CSV files of **one** release in `data/cicids2017/`.
+2. `python data_loader_cic.py --inspect` prints the real headers, label counts and sample timestamps.
+3. `python data_loader_cic.py` shows the features and the train/test split without training.
+4. `python train_cic.py` trains and saves `models/cic_*.joblib`.
+5. `python replay.py --source cicids --clear`, then `python app.py`.
+
+**Cleaning.** Spaces are stripped from column names. Infinity becomes missing and is filled with the
+training median. `Flow ID`, `Source IP`, `Destination IP`, `Source Port` and `Timestamp` are dropped.
+Duplicates are removed after dropping them, so identical-looking flows cannot be in both train and test.
+`Destination Port`, if present, is kept.
+
+**Labels.** BENIGN = Normal; DoS* and DDoS = DoS; PortScan = Probe; FTP-Patator, SSH-Patator,
+Web Attack* and Bot = R2L; Infiltration and Heartbleed = U2R.
+
+**Split.** DDoS, Web Attack*, Bot and Heartbleed are never trained on (the "novel" set). For every
+other label the earliest 70% of rows train and the latest 30% test. One single cut-off date would not
+work, because most attacks happen on one day only. Without a `Timestamp` column, file and row order
+stand in for time. Change this in `data_loader_cic.py`.
+
+**Imbalance.** Training rows are capped per label (300,000 BENIGN, 50,000 per attack) and the Random
+Forests use `class_weight="balanced_subsample"`. The test set is not resampled. The Layer 1 model is
+chosen on a validation slice of the training data, not on the test set.
+
+**Not yet available for CIC alerts:** Explain and Report (they need Phase 2's saved features). Drift and
+feedback retraining remain NSL-KDD only.
+
+### Limitations of the CIC-IDS2017 mode
+
+* Trained on CIC-IDS2017, a 2017 lab network, so accuracy on your own network **will differ**.
+* Test rows of a known attack come from the same attack session as its training rows, so
+  "known" scores are optimistic.
+* U2R has very few examples; do not rely on its scores.
+* Researchers have reported labelling and flow-construction errors in the original release.
+* `Destination Port` can act as a shortcut: the model may learn which ports the lab attacks used.
+
 ## Limitations
 
 * **Old, simulated data.** NSL-KDD descends from 1990s-era traffic and does not look like modern encrypted or cloud traffic.

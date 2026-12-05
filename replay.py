@@ -11,102 +11,64 @@ import joblib
 import numpy as np
 from collections import Counter
 
-from preprocess import preprocess
+from preprocess import preprocess, transform_cic, load_cic_preprocessor, CIC_PREPROCESSOR_PATH
+from detector import Detector, model_paths
 from app import app                      # our Flask app (gives access to the database)
 from database import db, Alert, ReplayLog          # NEW: ReplayLog added
 from severity import compute_severity
-from evaluation import evaluate, print_summary, save_evaluation   # NEW
+from evaluation import evaluate, print_summary, save_evaluation, BASE_DIR, EVALUATION_PATH   # NEW
 from response import fake_source_ip
+
+CIC_SAMPLE_PATH = os.path.join(BASE_DIR, "models", "cic_replay_sample.joblib")
+CIC_EVALUATION_PATH = os.path.join(BASE_DIR, "evaluation_cic.json")
 
 # ---- Settings you can change from the command line ----
 parser = argparse.ArgumentParser()
+parser.add_argument("--source", choices=["nslkdd", "cicids", "live", "pcap"], default="nslkdd",
+                    help="where the traffic comes from")
 parser.add_argument("--rows", type=int, default=300, help="how many test rows to replay")
 parser.add_argument("--delay", type=float, default=0.05, help="pause between rows (seconds)")
 parser.add_argument("--seed", type=int, default=1, help="random seed for picking rows")
 parser.add_argument("--clear", action="store_true", help="delete old alerts first")
 args = parser.parse_args()
 
+# live and pcap capture are a separate program (Phase 2)
+if args.source in ("live", "pcap"):
+    print(f"--source {args.source} is not available yet: live capture arrives in Phase 2.")
+    sys.exit(1)
+
+USE_CIC = args.source == "cicids"
+PREFIX = "cic_" if USE_CIC else ""
+
 # ---- Make sure the saved models from earlier phases exist ----
-needed = [
-    "models/best_model.joblib",
-    "models/isolation_forest.joblib",
-    "models/category_model.joblib",
-]
+needed = model_paths(PREFIX)
+if USE_CIC:
+    needed += [CIC_PREPROCESSOR_PATH, CIC_SAMPLE_PATH]
 missing = [p for p in needed if not os.path.exists(p)]
 if missing:
     print("These files are missing:", missing)
-    print("Run python train_models.py and python train_category_model.py first.")
+    print("Run python train_cic.py first." if USE_CIC else
+          "Run python train_models.py and python train_category_model.py first.")
     sys.exit(1)
 
-# ---- Load the models ----
-saved = joblib.load("models/best_model.joblib")
-best_name, best_kind, best_model = saved["name"], saved["kind"], saved["model"]
-iso = joblib.load("models/isolation_forest.joblib")
-cat_model = joblib.load("models/category_model.joblib")
-
-# Predicting one row at a time is faster without multi-threading
-for m in (best_model, iso, cat_model):
-    if hasattr(m, "n_jobs"):
-        m.n_jobs = 1
-
-print("Layer 1 model:", best_name, "| Layer 2: Isolation Forest")
-
-# ---- Get the data (preprocess() returns 5 things, we need three) ----
+# ---- Get the data ----
 print("Loading test data...")
-X_train, X_test, _, test_df, _ = preprocess()
+if USE_CIC:
+    bundle = load_cic_preprocessor()
+    test_df = joblib.load(CIC_SAMPLE_PATH)              # saved by train_cic.py
+    X_test = transform_cic(test_df, bundle)             # the SAVED rules, unchanged
+    X_reference = bundle["reference"]
+else:
+    X_reference, X_test, _, test_df, _ = preprocess()   # NSL-KDD: reference = training rows
+
+# ---- Load the models (the two-layer logic lives in detector.py) ----
+detector = Detector(X_reference, prefix=PREFIX)
+print("Layer 1 model:", detector.best_name, "| Layer 2: Isolation Forest")
 
 # Pick random rows from the test set (the same seed gives the same rows)
 rng = np.random.RandomState(args.seed)
 n = min(args.rows, len(X_test))
 row_numbers = rng.choice(len(X_test), size=n, replace=False)
-
-
-def make_scaler(model):
-    """Build a function that rescales a model's raw anomaly value to 0.5 - 1.0.
-    0.5 = right at the model's alarm threshold.
-    1.0 = as strange as the top 20% of the rows the model flags."""
-    ref = X_train.sample(n=5000, random_state=0)       # a sample is enough
-    raw_ref = -model.score_samples(ref)                # higher = stranger
-    threshold = -model.offset_                         # the model's alarm line
-
-    # Look only at rows the model would flag, and use their spread as the scale
-    flagged_ref = raw_ref[raw_ref > threshold]
-    if len(flagged_ref) > 0:
-        top = max(np.percentile(flagged_ref, 80), threshold + 1e-6)
-    else:
-        top = threshold + 1e-6
-
-    def scale(raw):
-        s = (raw - threshold) / (top - threshold)      # 0 at threshold, 1 at "top"
-        return float(0.5 + 0.5 * min(max(s, 0.0), 1.0))
-    return scale
-
-
-iso_scale = make_scaler(iso)
-best_scale = make_scaler(best_model) if best_kind == "anomaly" else None
-
-
-def check_row(row):
-    """Return (attack_type, score) if the row is suspicious, else None."""
-    # --- Layer 1: the best model from Phase 3 ---
-    if best_kind == "supervised":
-        score = float(best_model.predict_proba(row)[0][1])   # chance it is an attack
-        flagged = score >= 0.5
-    else:  # an anomaly detector won
-        flagged = best_model.predict(row)[0] == -1
-        score = best_scale(-best_model.score_samples(row)[0])
-
-    if flagged:
-        category = cat_model.predict(row)[0]
-        if category == "Normal":          # the two models disagree
-            category = "Unknown"
-        return category, score
-
-    # --- Layer 2: Isolation Forest looks for anything strange ---
-    if iso.predict(row)[0] == -1:
-        return "Unknown", iso_scale(-iso.score_samples(row)[0])
-
-    return None                            # looks normal, no alert
 
 
 # ---- The replay loop ----
@@ -127,7 +89,7 @@ with app.app_context():
     for i in row_numbers:
         row = X_test.iloc[[int(i)]]            # one row, still with column names
         info = test_df.iloc[int(i)]            # original info about that row
-        result = check_row(row)
+        result = detector.check_row(row)
 
         # ---- NEW (Feature 1): remember what happened to this row, alert or not ----
         flagged = result is not None
@@ -141,7 +103,9 @@ with app.app_context():
         })
 
         # ---- NEW (Feature 2): log EVERY row for the drift monitor ----
-        db.session.add(ReplayLog(test_row_index=int(i), flagged=flagged))
+        # (NSL-KDD only: the drift monitor compares these row numbers with NSL-KDD)
+        if not USE_CIC:
+            db.session.add(ReplayLog(test_row_index=int(i), flagged=flagged))
         if len(results) % 100 == 0:        # save in batches of 100 (faster than every row)
             db.session.commit()
 
@@ -149,11 +113,16 @@ with app.app_context():
             attack_type, score = result
             severity = compute_severity(attack_type, score)
             alert = Alert(
-                source_info=f"{info['protocol_type']} / {info['service']}",
+                source_info=(f"CIC-IDS2017 / port {int(info['Destination Port'])}"
+                             if USE_CIC and "Destination Port" in info else
+                             "CIC-IDS2017 flow" if USE_CIC else
+                             f"{info['protocol_type']} / {info['service']}"),
                 attack_type=attack_type,
                 anomaly_score=score,
                 severity=severity,
-                test_row_index=int(i),
+                # test_row_index means "row of the NSL-KDD test file" to Explain, Report,
+                # drift and feedback, so CIC rows must not use it
+                test_row_index=None if USE_CIC else int(i),
                 source_ip=fake_source_ip(int(i)),
             )
             db.session.add(alert)
@@ -185,5 +154,6 @@ with app.app_context():
     # ---- NEW (Feature 1): novel-attack evaluation ----
     metrics = evaluate(results)
     print_summary(metrics)
-    save_evaluation(metrics)
-    print("Saved evaluation.json")
+    path = CIC_EVALUATION_PATH if USE_CIC else EVALUATION_PATH
+    save_evaluation(metrics, path)
+    print("Saved", os.path.basename(path))

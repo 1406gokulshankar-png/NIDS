@@ -24,3 +24,8 @@ models/backup/
 # IDE
 .vscode/
 .idea/
+
+# CIC-IDS2017 data and the files trained from it (large)
+data/cicids2017/
+models/cic_*.joblib
+evaluation_cic.json

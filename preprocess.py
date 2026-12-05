@@ -7,6 +7,7 @@
 
 import os
 import joblib
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -19,6 +20,9 @@ CATEGORICAL_COLUMNS = ["protocol_type", "service", "flag"]
 
 # All the other feature columns contain numbers
 NUMERIC_COLUMNS = [c for c in FEATURE_COLUMNS if c not in CATEGORICAL_COLUMNS]
+
+# Folder where this file lives
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
 # Where we will save the fitted preprocessor
 PREPROCESSOR_PATH = "models/preprocessor.joblib"
@@ -90,6 +94,45 @@ def preprocess():
     X_test = preprocessor.transform(test_df[FEATURE_COLUMNS])
 
     return X_train, X_test, train_df, test_df, preprocessor
+
+
+# ---------------- CIC-IDS2017 ----------------
+# All CIC-IDS2017 features are numbers, so there are no text encoders. We save everything
+# needed to prepare a new row in exactly the same way into one "bundle" (a dictionary).
+CIC_PREPROCESSOR_PATH = os.path.join(BASE_DIR, "models", "cic_preprocessor.joblib")
+
+
+def fit_cic_preprocessor(train_features):
+    """LEARN the rules from the training rows only. Returns the bundle."""
+    medians = train_features.median().fillna(0.0)      # used to fill NaN / infinity
+    filled = train_features.fillna(medians)
+    scaler = StandardScaler().fit(filled)
+    return {
+        "feature_order": list(train_features.columns),  # the exact column order
+        "medians": medians,
+        "scaler": scaler,
+        "encoders": {},                                 # none needed: no text columns
+    }
+
+
+def transform_cic(features, bundle):
+    """APPLY the saved rules (no learning). Columns are put into the saved order.
+    A missing column raises an error here; live traffic handles that before calling."""
+    order = bundle["feature_order"]
+    table = features[order].replace([np.inf, -np.inf], np.nan).fillna(bundle["medians"])
+    scaled = bundle["scaler"].transform(table)
+    return pd.DataFrame(scaled, columns=order, index=features.index).astype("float32")
+
+
+def save_cic_preprocessor(bundle, path=CIC_PREPROCESSOR_PATH):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    joblib.dump(bundle, path, compress=3)
+
+
+def load_cic_preprocessor(path=CIC_PREPROCESSOR_PATH):
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} not found. Run python train_cic.py first.")
+    return joblib.load(path)
 
 
 # This block runs only when we type:  python preprocess.py
