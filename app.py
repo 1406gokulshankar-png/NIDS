@@ -4,7 +4,7 @@
 import os
 from flask import Flask, jsonify, render_template, request, redirect, url_for
 from sqlalchemy import func
-from database import db, Alert, ReplayLog
+from database import db, Alert, ReplayLog, upgrade_database
 from evaluation import load_evaluation
 
 # Folder where this file lives (so the database always ends up in the project root)
@@ -45,6 +45,16 @@ def release_block(alert):
     return True, result["message"]
 
 
+def explain_alert_data(alert):
+    """SHAP explanation: from the saved measurements if the alert has them,
+    otherwise from its NSL-KDD test row."""
+    # Imported here so the dashboard starts fast; SHAP loads on first use
+    from explain import explain_row, explain_from_features
+    if alert.features:
+        return explain_from_features(alert.get_features())
+    return explain_row(alert.test_row_index)
+
+
 def create_app():
     app = Flask(__name__)
 
@@ -52,11 +62,15 @@ def create_app():
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "nids.db")
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
+    # The capture process writes to the same file: wait (up to 30 s) instead of failing
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"connect_args": {"timeout": 30}}
+
     db.init_app(app)
 
     # Create the tables if they don't exist yet
     with app.app_context():
         db.create_all()
+        upgrade_database()        # adds new columns to an older nids.db
 
     # ---- Home: send the visitor to the dashboard ----
     @app.route("/")
@@ -180,12 +194,11 @@ def create_app():
         alert = db.session.get(Alert, alert_id)
         if alert is None:
             return jsonify({"error": "alert not found"}), 404
-        if alert.test_row_index is None:
-            return jsonify({"error": "this alert has no test row to explain"}), 400
+        if not alert.features and alert.test_row_index is None:
+            return jsonify({"error": "this alert has no saved measurements to explain"}), 400
 
         # Imported here so the dashboard starts fast; SHAP loads on first use
-        from explain import explain_row
-        result = explain_row(alert.test_row_index)
+        result = explain_alert_data(alert)
         result["alert"] = alert.to_dict()
         return jsonify(result)
 
@@ -216,7 +229,9 @@ def create_app():
     @app.route("/api/retrain", methods=["POST"])
     def api_retrain():
         from feedback import start_retrain_in_background, MIN_FEEDBACK
-        count = Alert.query.filter_by(status="False Positive").count()
+        # Only NSL-KDD alerts (with a test row) can be used for retraining
+        count = Alert.query.filter(Alert.status == "False Positive",
+                                   Alert.test_row_index.isnot(None)).count()
         if count < MIN_FEEDBACK:
             return jsonify({"error": f"Mark at least {MIN_FEEDBACK} alerts as False Positive "
                                      f"first (found {count})."}), 400
@@ -237,14 +252,13 @@ def create_app():
         alert = db.session.get(Alert, alert_id)
         if alert is None:
             return jsonify({"error": "alert not found"}), 404
-        if alert.test_row_index is None:
-            return jsonify({"error": "this alert has no test row to build a report from"}), 400
+        if not alert.features and alert.test_row_index is None:
+            return jsonify({"error": "this alert has no saved measurements for a report"}), 400
 
         # Imported here so the dashboard starts fast (SHAP loads on first use)
         from report import make_report
         try:
-            from explain import explain_row
-            explanation = explain_row(alert.test_row_index)
+            explanation = explain_alert_data(alert)
         except Exception:
             explanation = {}        # the report still works without the SHAP evidence
         refresh = request.args.get("refresh") == "1"

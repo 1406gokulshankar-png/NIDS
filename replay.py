@@ -9,6 +9,7 @@ import time
 import argparse
 import joblib
 import numpy as np
+import pandas as pd
 from collections import Counter
 
 from preprocess import preprocess, transform_cic, load_cic_preprocessor, CIC_PREPROCESSOR_PATH
@@ -34,7 +35,9 @@ args = parser.parse_args()
 
 # live and pcap capture are a separate program (Phase 2)
 if args.source in ("live", "pcap"):
-    print(f"--source {args.source} is not available yet: live capture arrives in Phase 2.")
+    print(f"Real traffic is handled by a separate program. Run:\n"
+          f"    python live_capture.py --source {args.source} "
+          + ("--iface <name>" if args.source == "live" else "--pcap <file>"))
     sys.exit(1)
 
 USE_CIC = args.source == "cicids"
@@ -125,6 +128,9 @@ with app.app_context():
                 test_row_index=None if USE_CIC else int(i),
                 source_ip=fake_source_ip(int(i)),
             )
+            if USE_CIC:                            # saved so Explain and Report work
+                alert.set_features({c: (None if pd.isna(info[c]) else float(info[c]))
+                                    for c in bundle["feature_order"]})
             db.session.add(alert)
             db.session.commit()
             alerts_made += 1

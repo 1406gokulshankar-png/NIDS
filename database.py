@@ -1,8 +1,10 @@
 # database.py
 # Purpose: describe the database tables (the "Alerts" table and the "ReplayLog" table).
 
+import json
 from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import inspect, text
 
 # 'db' is the object that talks to the database.
 # We create it here and connect it to the Flask app in app.py.
@@ -25,6 +27,23 @@ class Alert(db.Model):
     severity = db.Column(db.String(20), default="Low")    # Low / Medium / High / Critical
     status = db.Column(db.String(20), default="New")      # New / Acknowledged / False Positive
     test_row_index = db.Column(db.Integer)                # row number in the test set
+    # --- live / pcap / CIC-IDS2017 alerts ---
+    src_ip = db.Column(db.String(45))                     # real sender (live and pcap only)
+    dst_ip = db.Column(db.String(45))                     # real receiver
+    features = db.Column(db.Text)                         # JSON: the flow's measurements
+    count = db.Column(db.Integer, default=1)              # how many flows this alert covers
+    last_seen = db.Column(db.DateTime)                    # time of the newest repeat
+
+    # --- what Block / Unblock did (shown in the dashboard's response log) ---
+    block_command = db.Column(db.Text)
+    block_mode = db.Column(db.String(20))
+    unblock_command = db.Column(db.Text)
+
+    def set_features(self, values):
+        self.features = json.dumps(values) if values is not None else None
+
+    def get_features(self):
+        return json.loads(self.features) if self.features else None
 
     def to_dict(self):
         """Turn this row into a plain dictionary (easy to send as JSON)."""
@@ -37,6 +56,15 @@ class Alert(db.Model):
             "severity": self.severity,
             "status": self.status,
             "test_row_index": self.test_row_index,
+            "source_ip": self.source_ip,          # address used by Block
+            "src_ip": self.src_ip,
+            "dst_ip": self.dst_ip,
+            "count": self.count or 1,
+            "last_seen": self.last_seen.isoformat() if self.last_seen else None,
+            "features": self.get_features(),
+            "block_command": self.block_command,
+            "block_mode": self.block_mode,
+            "unblock_command": self.unblock_command,
         }
 
 
@@ -54,3 +82,20 @@ class ReplayLog(db.Model):
     )
     test_row_index = db.Column(db.Integer, nullable=False)   # row number in the test set
     flagged = db.Column(db.Boolean, default=False)           # did this row raise an alert?
+
+
+def upgrade_database():
+    """db.create_all() never changes an existing table, so add any new columns here.
+    (Call inside a Flask app context.) Old alerts are kept."""
+    table = Alert.__table__
+    existing = {c["name"] for c in inspect(db.engine).get_columns(table.name)}
+    with db.engine.begin() as connection:
+        for column in table.columns:
+            if column.name not in existing:
+                kind = column.type.compile(db.engine.dialect)
+                extra = " DEFAULT 1" if column.name == "count" else ""
+                connection.execute(text(
+                    f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {kind}{extra}'))
+    # "WAL" lets the dashboard read while the capture process writes
+    with db.engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")

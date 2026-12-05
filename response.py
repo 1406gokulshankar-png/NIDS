@@ -2,6 +2,7 @@
 # Purpose: ANALYST-APPROVED response: blocking (and unblocking) a source address.
 #
 # IMPORTANT, in plain words:
+#   * Live and pcap alerts carry REAL addresses.
 #   * NSL-KDD has NO real IP addresses. The addresses used in this project are FAKE and come
 #     from 203.0.113.0/24, a range reserved for documentation, so blocking one can never
 #     hurt a real device.
@@ -38,6 +39,16 @@ NEVER_BLOCK = [ipaddress.ip_network(n) for n in (
     "::1/128", "::/128", "fe80::/10", "fc00::/7", "ff00::/8",   # IPv6: loopback, unspecified, link-local, private, multicast
 )]
 
+# Private ranges: refused unless you list one of YOUR networks here, for example
+# ["192.168.56.0/24"] for an isolated lab. This computer, its gateway and its DNS
+# servers stay protected even then.
+ALLOW_PRIVATE_NETWORKS = []
+PRIVATE_NETWORKS = [ipaddress.ip_network(n) for n in
+                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")]
+
+# Files that may list the DNS servers (Linux and macOS)
+RESOLV_FILES = ["/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"]
+
 # Documentation ranges: reserved for examples, never used on the real internet
 TEST_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
 
@@ -47,6 +58,65 @@ def fake_source_ip(row_index):
     the same address, so demos can be repeated."""
     host = 1 + (int(row_index) * 31) % 254          # 1 ... 254
     return f"203.0.113.{host}"
+
+
+_protected_cache = None
+
+
+def discover_protected():
+    """Find this computer's own addresses, its default gateway and its DNS servers.
+    Returns ({address: reason}, True if the search worked)."""
+    found, worked = {}, True
+
+    def add(text, reason):
+        try:
+            address = ipaddress.ip_address(str(text).split("%")[0])
+        except ValueError:
+            return
+        if not address.is_unspecified:
+            found.setdefault(address, reason)
+
+    try:
+        from scapy.all import conf                       # works on Windows, Linux, macOS
+        for interface in conf.ifaces.values():
+            for addresses in interface.ips.values():
+                for ip in addresses:
+                    add(ip, "this computer")
+        for network, mask, gateway, *_ in conf.route.routes:
+            if mask == 0:                                # the "default" route
+                add(gateway, "default gateway")
+        for destination, length, gateway, *_ in conf.route6.routes:
+            if length == 0 and destination == "::":
+                add(gateway, "default gateway")
+        for server in getattr(conf, "nameservers", []):
+            add(server, "DNS server")
+    except Exception:
+        worked = False
+
+    for path in RESOLV_FILES:
+        try:
+            with open(path) as handle:
+                for line in handle:
+                    words = line.split()
+                    if len(words) > 1 and words[0] == "nameserver":
+                        add(words[1], "DNS server")
+        except OSError:
+            pass
+    return found, worked
+
+
+def protected_addresses():
+    """discover_protected(), looked up once."""
+    global _protected_cache
+    if _protected_cache is None:
+        _protected_cache = discover_protected()
+    return _protected_cache
+
+
+def explicitly_allowed(address):
+    """Is this a private address inside a network YOU listed in ALLOW_PRIVATE_NETWORKS?"""
+    return (any(address in net for net in PRIVATE_NETWORKS)
+            and any(address in ipaddress.ip_network(n) for n in ALLOW_PRIVATE_NETWORKS))
 
 
 def check_address(ip_text):
@@ -61,8 +131,11 @@ def check_address(ip_text):
     if address.version == 6 and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
 
+    own = protected_addresses()[0].get(address)
+    if own:
+        return None, f"{address} is on the never-block list ({own}), so it can not be blocked."
     for network in NEVER_BLOCK:
-        if address in network:
+        if address in network and not (network in PRIVATE_NETWORKS and explicitly_allowed(address)):
             return None, f"{address} is on the never-block list ({network}), so it can not be blocked."
     if (address.is_loopback or address.is_multicast or address.is_unspecified
             or address.is_link_local or address.is_reserved):
@@ -122,6 +195,11 @@ def _act(ip_text, action):
         return {"ok": False, "mode": None, "command": command_text,
                 "message": f"{address} is not in a documentation test range and "
                            "ALLOW_REAL_ADDRESSES is False, so the firewall was not touched."}
+
+    if ALLOW_REAL_ADDRESSES and not protected_addresses()[1]:
+        return {"ok": False, "mode": None, "command": command_text,
+                "message": "Could not find this computer's gateway and addresses (is scapy "
+                           "installed?), so the firewall was not touched."}
 
     worked, output = run_command(command)
     return {"ok": worked, "mode": "enforced", "command": command_text,

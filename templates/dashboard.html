@@ -225,7 +225,7 @@
       .topbar { padding: 10px 16px; }
       .brand small, .live span { display: none; }
       main { padding: 16px 14px 64px; }
-      .col-time, .col-score { display: none; }
+      .col-time, .col-score, .col-dst { display: none; }
       input.field { min-width: 0; flex: 1; }
       .facts { grid-template-columns: 1fr; }
     }
@@ -326,7 +326,7 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Severity</th><th>Attack type</th><th>Source</th><th class="col-score">Score</th><th class="col-time">Time</th><th>Status</th><th></th></tr>
+            <tr><th>Severity</th><th>Attack type</th><th>Connection</th><th>Source IP</th><th class="col-dst">Destination IP</th><th>Count</th><th class="col-score">Score</th><th class="col-time">Time</th><th>Status</th><th></th></tr>
           </thead>
           <tbody id="alert-rows"></tbody>
         </table>
@@ -516,7 +516,7 @@
       const q = state.search.trim().toLowerCase();
       return state.alerts.filter((a) =>
         (!state.severity || a.severity === state.severity) &&
-        (!q || [a.attack_type, a.source_info, a.source_ip, a.status, a.severity, "#" + a.id].join(" ").toLowerCase().includes(q)));
+        (!q || [a.attack_type, a.source_info, a.source_ip, a.src_ip, a.dst_ip, a.status, a.severity, "#" + a.id].join(" ").toLowerCase().includes(q)));
     }
 
     function renderAlerts() {
@@ -524,9 +524,9 @@
       const body = $("alert-rows");
       if (rows.length === 0) {
         const message = state.alerts.length === 0
-          ? "No alerts yet. Start the traffic replay (python replay.py) and they will appear here."
+          ? "No alerts yet. Start the replay (python replay.py) or a capture (python live_capture.py)."
           : "No alerts match these filters.";
-        body.innerHTML = '<tr><td colspan="7" class="empty">' + esc(message) + "</td></tr>";
+        body.innerHTML = '<tr><td colspan="10" class="empty">' + esc(message) + "</td></tr>";
       } else {
         body.innerHTML = rows.map((a) => {
           const when = new Date(a.timestamp + "Z");          // stored as UTC; the browser shows local time
@@ -536,7 +536,10 @@
           return '<tr data-id="' + a.id + '" class="' + (a.status === "False Positive" ? "is-fp " : "") + (a.id === state.selectedId ? "selected" : "") + '">' +
             '<td><span class="sev sev-' + esc(a.severity) + '"><i></i>' + esc(a.severity) + "</span></td>" +
             '<td><span class="type type-' + esc(a.attack_type) + '">' + esc(a.attack_type) + "</span></td>" +
-            '<td><div class="src-main">' + esc(a.source_info) + "</div>" + (a.source_ip ? '<div class="src-sub">' + esc(a.source_ip) + "</div>" : "") + "</td>" +
+            '<td><div class="src-main">' + esc(a.source_info) + "</div></td>" +
+            '<td><div class="src-sub">' + esc(a.src_ip || (a.source_ip ? a.source_ip + " (fake)" : "-")) + "</div></td>" +
+            '<td class="col-dst"><div class="src-sub">' + esc(a.dst_ip || "-") + "</div></td>" +
+            "<td>" + fmt(a.count) + "</td>" +
             '<td class="col-score"><div class="score"><div class="bar"><span style="width:' + score + '%"></span></div><small>' + Number(a.anomaly_score).toFixed(2) + "</small></div></td>" +
             '<td class="col-time when">' + esc(when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })) +
               "<small>" + esc(when.toLocaleDateString([], { day: "2-digit", month: "short" })) + "</small></td>" +
@@ -549,7 +552,7 @@
         }).join("");
       }
       $("table-foot").textContent = state.alerts.length === 0 ? "" :
-        "Showing " + rows.length + " of the latest " + state.alerts.length + " alerts. Refreshes every 5 seconds.";
+        "Showing " + rows.length + " of the latest " + state.alerts.length + " alerts. Refreshes every 3 seconds.";
     }
 
     async function loadAlerts() {
@@ -616,7 +619,8 @@
         "Alert #" + a.id + ": " + a.attack_type + ", " + a.severity + " severity.",
         state.enforce ? "Enforcement is ON: this will change this computer's firewall."
                       : "Simulated mode: the firewall command is recorded but NOT run.",
-        "The address is a fake documentation address because the dataset contains no real IPs.",
+        a.src_ip ? "This is a REAL address seen on the network. Addresses can be spoofed or shared."
+                 : "The address is a fake documentation address because the dataset contains no real IPs.",
       ];
       let warning = "";
       if (a.attack_type === "Unknown") warning = "This is an unclassified anomaly. It may be harmless, and blocking it could cut off legitimate traffic.";
@@ -683,7 +687,10 @@
       const when = new Date(a.timestamp + "Z");
       const facts = [
         ["Connection", a.source_info, ""],
-        ["Source address", a.source_ip || "none", a.source_ip ? "fake address (the dataset has no real IPs)" : ""],
+        ["Source address", a.source_ip || "none",
+          a.src_ip ? "real address from captured traffic" : a.source_ip ? "fake address (the dataset has no real IPs)" : ""],
+        ["Destination address", a.dst_ip || "none", ""],
+        ["Flows in this alert", fmt(a.count), a.last_seen ? "last seen " + new Date(a.last_seen + "Z").toLocaleString() : ""],
         ["Anomaly score", Number(a.anomaly_score).toFixed(3), "higher means more unusual"],
         ["Detected", when.toLocaleString(), ""],
       ];
@@ -864,7 +871,8 @@
       } else {
         parts.push(el("p", "No response action has been taken for this alert.", "muted"));
       }
-      parts.push(el("p", "Addresses in this demo are fake (the reserved range 203.0.113.0/24) because NSL-KDD contains no real IP addresses.", "sub"));
+      parts.push(el("p", a.src_ip ? "This address was seen in captured traffic."
+        : "Addresses in replay mode are fake (the reserved range 203.0.113.0/24) because the replayed data has no real IP addresses.", "sub"));
       panel.replaceChildren(...parts);
     }
 
@@ -1014,7 +1022,7 @@
     loadMode();
     refresh(true);
     loadDrift();                                  // slow, so only on page load and on "Re-check"
-    setInterval(() => { if (!document.hidden) refresh(false); }, 5000);
+    setInterval(() => { if (!document.hidden) refresh(false); }, 3000);
   })();
   </script>
 </body>

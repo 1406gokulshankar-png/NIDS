@@ -104,12 +104,15 @@ def test_enforce_mode_refuses_real_addresses():
     def must_not_run(*args, **kwargs):
         raise AssertionError("a real address must not reach the firewall")
 
+    original_found = response._protected_cache
     response.subprocess.run = must_not_run
     response.ENFORCE = True
+    response._protected_cache = ({}, True)           # 8.8.8.8 may be this computer's DNS server
     try:
         result = response.block_ip("8.8.8.8")        # a real public address
     finally:
         response.subprocess.run, response.ENFORCE = original_run, original_enforce
+        response._protected_cache = original_found
     assert result["ok"] is False and "ALLOW_REAL_ADDRESSES" in result["message"]
 
 

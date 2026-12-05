@@ -5,10 +5,10 @@ It learns from the NSL-KDD benchmark, flags suspicious network connections, name
 family, scores severity, explains each alert, and lets an analyst triage it. It also checks its
 own reliability (unseen attacks, concept drift) and can learn from analyst feedback.
 
-> **Honest summary:** this is an educational **prototype**. It replays recorded NSL-KDD traffic to
-> simulate a live stream. It does not capture real packets, it is an IDS (detect and alert), not an
-> automatic blocker, and the "source addresses" it shows are **fake** because NSL-KDD contains no
-> real IPs. See [Limitations](#limitations).
+> **Honest summary:** this is an educational **prototype**. By default it replays recorded NSL-KDD
+> traffic to simulate a live stream, with **fake** source addresses. It can also check real traffic
+> with CIC-IDS2017 models (Phase 2). It is an IDS (detect and alert), not an automatic blocker.
+> See [Limitations](#limitations).
 
 <!-- Add screenshots after you take them, for example:
 ![Dashboard (light)](docs/dashboard-light.png)
@@ -254,8 +254,7 @@ stand in for time. Change this in `data_loader_cic.py`.
 Forests use `class_weight="balanced_subsample"`. The test set is not resampled. The Layer 1 model is
 chosen on a validation slice of the training data, not on the test set.
 
-**Not yet available for CIC alerts:** Explain and Report (they need Phase 2's saved features). Drift and
-feedback retraining remain NSL-KDD only.
+Explain and Report work for CIC alerts too. Drift and feedback retraining remain NSL-KDD only.
 
 ### Limitations of the CIC-IDS2017 mode
 
@@ -266,11 +265,49 @@ feedback retraining remain NSL-KDD only.
 * Researchers have reported labelling and flow-construction errors in the original release.
 * `Destination Port` can act as a shortcut: the model may learn which ports the lab attacks used.
 
+## Phase 2: live and pcap capture
+
+**Capture only on networks you own or have written permission to monitor.**
+
+Needs the Phase 1 models, `pip install -r requirements.txt`, and a packet capture library
+(Linux/macOS: libpcap with `tcpdump`; Windows: [Npcap](https://npcap.com)).
+
+```
+python live_capture.py --check-columns                # training features cicflowmeter lacks
+python app.py                                         # terminal 1: dashboard
+python live_capture.py --source live --iface eth0     # terminal 2: as administrator / root
+python live_capture.py --source pcap --pcap lab.pcap  # or replay a capture file
+```
+
+List interface names with `python -c "from scapy.all import show_interfaces; show_interfaces()"`.
+
+* `cfm_runner.py` runs the `cicflowmeter` package as a separate process writing a temporary CSV, which
+  `live_capture.py` tails. Capture never runs inside Flask.
+* **Adjustments.** Times are converted from seconds to the dataset's microseconds. Packet and header
+  lengths are changed to count payload and TCP/UDP headers, like the dataset (`--raw` turns this off).
+  The `cicflowmeter` 0.5.0 command line crashes, so its Python code is called directly. IPv4 TCP/UDP only.
+* **Delay.** A flow is checked when it has been quiet for `--idle-timeout` seconds (default 30), or when
+  the library closes a long flow (about 90 s), so live alerts are not instant.
+* **Alerts** store source and destination address, time, the measurements (for Explain and Report),
+  and are merged per (source address, attack type) within 30 seconds (`count`, `last_seen`).
+  The destination shown is the one from the strongest flow. An old `nids.db` is upgraded automatically.
+* **Blocking** stays simulated (`ENFORCE = False`). Never blocked: loopback, this computer's addresses,
+  default gateway, DNS servers, and private ranges unless listed in `ALLOW_PRIVATE_NETWORKS`
+  (`response.py`). Really running a command on a real address also needs `ALLOW_REAL_ADDRESSES = True`.
+
+### Limitations of live capture
+
+* The Python `cicflowmeter` port does not match the original CICFlowMeter. Even with every column
+  present, flow ending rules, active/idle times, bulk and subflow values and standard deviations differ.
+* Trained on CIC-IDS2017, so accuracy on your own network will differ.
+* Rows are checked one at a time. During a flood the checker can fall far behind the traffic.
+* The temporary CSV grows until the capture stops.
+* Source addresses can be spoofed or shared (NAT, proxies).
+
 ## Limitations
 
 * **Old, simulated data.** NSL-KDD descends from 1990s-era traffic and does not look like modern encrypted or cloud traffic.
-* **Replay, not live capture.** Features are pre-computed. Real use would need a flow-capture tool and a dataset whose
-  features that tool can produce. Some NSL-KDD features need payload inspection, which encryption hides.
+* **NSL-KDD mode is replay only.** Its features are pre-computed. For real traffic see Phase 2.
 * **Recall is about two thirds, and the false-alarm rate matters at scale.** 1.9% of a million normal connections a day is
   about 19,000 false alarms.
 * **Fake addresses.** The dataset has no IPs, so nothing here identifies a real sender. In real life, proxies, spoofing,
