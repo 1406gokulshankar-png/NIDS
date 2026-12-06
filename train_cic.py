@@ -16,6 +16,7 @@
 
 import argparse
 import os
+import sys
 import time
 
 import joblib
@@ -110,6 +111,9 @@ def detection_table(test, flags):
 
 
 def main():
+    # On Windows, output sent to a file or the console may not handle the odd character
+    # in the "Web Attack" labels. Print it as "?" instead of crashing.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default=DEFAULT_FOLDER, help="folder with the CSV files")
     parser.add_argument("--models", default=os.path.join(BASE_DIR, "models"),

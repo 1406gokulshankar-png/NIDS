@@ -13,6 +13,7 @@
 import argparse
 import glob
 import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -205,6 +206,9 @@ def time_split(df, train_fraction=TRAIN_FRACTION):
 
 
 if __name__ == "__main__":
+    # On Windows, output sent to a file or the console may not handle the odd character
+    # in the "Web Attack" labels. Print it as "?" instead of crashing.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", default=DEFAULT_FOLDER, help="folder with the CSV files")
     parser.add_argument("--inspect", action="store_true", help="only print headers and labels")
