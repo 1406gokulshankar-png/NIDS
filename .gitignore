@@ -29,3 +29,9 @@ models/backup/
 data/cicids2017/
 models/cic_*.joblib
 evaluation_cic.json
+
+# Lab captures and results (may contain private data)
+*.pcap
+*.pcapng
+lab_labels.csv
+lab_report.csv

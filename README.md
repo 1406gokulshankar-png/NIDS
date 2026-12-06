@@ -304,6 +304,25 @@ List interface names with `python -c "from scapy.all import show_interfaces; sho
 * The temporary CSV grows until the capture stops.
 * Source addresses can be spoofed or shared (NAT, proxies).
 
+## Phase 3: offline lab validation
+
+[LAB.md](LAB.md) describes a two-VM isolated lab. **Only run it on machines and networks you own.**
+
+```
+python eval_pcap.py --pcap lab.pcap --labels lab_labels.csv --out lab_report.csv
+```
+
+The labels file has `start,end,label` and an optional `attacker_ip` (see `lab_labels_template.csv`).
+For each window it reports flows, flagged flows, merged alerts and alert types, then the share of
+attack windows detected and the false alarms on benign windows. Nothing is written to the database.
+
+### Limitations of the lab evaluation
+
+* "Detected" means at least one flagged flow in the window, which is a low bar for large attacks.
+* Without `attacker_ip`, background alerts inside an attack window count as detections.
+* Time labels are made by hand, and a few windows are far too few for a reliable rate.
+* A small lab with two machines is much simpler than a real network.
+
 ## Limitations
 
 * **Old, simulated data.** NSL-KDD descends from 1990s-era traffic and does not look like modern encrypted or cloud traffic.

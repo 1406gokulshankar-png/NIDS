@@ -78,25 +78,27 @@ def tail_csv(path, is_running, pause=0.5):
 class FlowChecker:
     """Checks flows with the two-layer detector and saves alerts."""
 
-    def __init__(self):
-        from app import app
+    def __init__(self, save=True):
         from detector import Detector, model_paths
         missing = [p for p in model_paths("cic_") if not os.path.exists(p)]
         if missing:
             raise FileNotFoundError(f"Missing {missing}. Run python train_cic.py first.")
-        self.app = app
+        self.app = None                       # None = do not touch the database
+        if save:
+            from app import app
+            self.app = app
         self.bundle = load_cic_preprocessor()
         self.detector = Detector(self.bundle["reference"], prefix="cic_")
         self.flows = self.alerts = self.repeats = 0
 
     def check(self, flow):
         """Returns the detector's answer: (attack_type, score) or None."""
-        from dedup import record_alert
         row, values = to_model_row(flow, self.bundle)
         result = self.detector.check_row(row)
         self.flows += 1
-        if result is None:
-            return None
+        if result is None or self.app is None:
+            return result
+        from dedup import record_alert
         attack_type, score = result
         protocol = PROTOCOLS.get(str(flow.get("protocol")), str(flow.get("protocol")))
         with self.app.app_context():
@@ -113,10 +115,11 @@ class FlowChecker:
         return result
 
 
-def run(source, iface=None, pcap=None, idle_timeout=30, raw=False, on_flow=None):
+def run(source, iface=None, pcap=None, idle_timeout=30, raw=False, on_flow=None, save=True):
     """Start cicflowmeter as a separate process and check its flows as they appear.
-    on_flow(flow, result) is called for every flow (used by eval_pcap.py)."""
-    checker = FlowChecker()
+    on_flow(flow, result) is called for every flow (used by eval_pcap.py).
+    save=False checks flows without writing alerts to the database."""
+    checker = FlowChecker(save)
     report_missing(checker.bundle["feature_order"], cicflowmeter_fields())
 
     with tempfile.TemporaryDirectory() as folder:
@@ -150,8 +153,9 @@ def run(source, iface=None, pcap=None, idle_timeout=30, raw=False, on_flow=None)
         if source == "live" and process.returncode not in (0, None, -2):
             raise RuntimeError(f"Capture stopped with exit code {process.returncode}.")
 
-    print(f"\nFlows checked: {checker.flows} | New alerts: {checker.alerts} "
-          f"| Repeats merged: {checker.repeats}")
+    print(f"\nFlows checked: {checker.flows}"
+          + (f" | New alerts: {checker.alerts} | Repeats merged: {checker.repeats}"
+             if save else " (nothing saved to the database)"))
     return checker
 
 
