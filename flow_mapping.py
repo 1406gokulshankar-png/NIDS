@@ -18,6 +18,7 @@ log = logging.getLogger("nids")
 # Training column name  ->  cicflowmeter field name
 CIC_TO_CFM = {
     "Destination Port": "dst_port",
+    "Protocol": "protocol",            # 6 = TCP, 17 = UDP
     "Flow Duration": "flow_duration",
     "Total Fwd Packets": "tot_fwd_pkts",
     "Total Backward Packets": "tot_bwd_pkts",
