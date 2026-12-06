@@ -199,10 +199,10 @@ def main():
     # Same rule as detector.py: Layer 2 must be strange enough to count
     iso_score = make_scaler(iso, bundle["reference"])(-iso.score_samples(X_test))
     layer2 = (layer2_all & (iso_score >= LAYER2_MIN_SCORE)).astype(int)
-    print(f"\nLayer 2 only counts when its score is >= {LAYER2_MIN_SCORE} (LAYER2_MIN_SCORE in detector.py).")
+    print(f"\nLayer 2 only counts when its score is >= {LAYER2_MIN_SCORE} (LAYER2_MIN_SCORE in detector.py; above 1.0 = off).")
     is_normal = (test["category"] == "Normal").to_numpy()
     print("Layer 2 strictness (false alarms on normal traffic / attacks Layer 1 missed that it catches):")
-    for cut in (0.5, 0.7, 0.8, 0.9, 0.95):
+    for cut in (0.5, 0.7, 0.8, 0.9, 0.95, 1.1):
         on = layer2_all & (iso_score >= cut)
         print(f"  min score {cut:.2f}: false alarms {int((on & is_normal).sum()):>7} | "
               f"extra attacks {int((on & ~is_normal & (layer1 == 0)).sum()):>6}")

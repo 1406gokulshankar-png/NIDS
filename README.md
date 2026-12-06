@@ -266,10 +266,10 @@ Explain and Report work for CIC alerts too. Drift and feedback retraining remain
 * Test rows of a known attack come from the same attack session as its training rows, so
   "known" scores are optimistic.
 * U2R has very few examples; do not rely on its scores.
-* **Layer 2 (Isolation Forest) is strict by default** (`LAYER2_MIN_SCORE = 0.9` in `detector.py`). On the real
-  test set, Layer 2 at its old setting added about 30 detections but over 13,000 false alarms. After changing
-  the value, run `python train_cic.py --eval-only` to see the table of false alarms against extra detections.
-  Use 0.5 for the old behaviour, or above 1.0 to switch Layer 2 off.
+* **Layer 2 (Isolation Forest) is OFF by default** (`LAYER2_MIN_SCORE = 1.1` in `detector.py`). On the real
+  test set it added 11 detections out of 220,000 attacks but about 10,000 false alarms, and raising its score
+  bar to 0.95 barely changed that. Set the value to 0.5 to switch it on again; `python train_cic.py --eval-only`
+  prints the false alarms against extra detections for several values.
 * Researchers have reported labelling and flow-construction errors in the original release.
 * `Destination Port` can act as a shortcut: the model may learn which ports the lab attacks used.
 

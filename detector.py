@@ -11,11 +11,11 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 
 # Layer 2 (Isolation Forest) only raises an alert when its score is at least this high.
-# Scores run from 0.5 (just past the model's alarm line) to 1.0 (very strange).
-# On the real CIC-IDS2017 test set, Layer 2 at 0.5 caught almost nothing extra but caused
-# most of the false alarms, so the default is strict. Use 0.5 for the old behaviour,
-# or 1.1 to switch Layer 2 off. train_cic.py --eval-only prints a table to help you choose.
-LAYER2_MIN_SCORE = 0.9
+# Scores run from 0.5 (just past the model's alarm line) to 1.0 (very strange), so 1.1 means
+# Layer 2 is OFF. On the real CIC-IDS2017 test set, Layer 2 added only 11 detections out of
+# 220,000 attacks but about 10,000 false alarms (raising the bar to 0.95 hardly helped),
+# so it is off by default. Use 0.5 to switch it on. train_cic.py --eval-only prints a table.
+LAYER2_MIN_SCORE = 1.1
 
 
 def model_paths(prefix="", folder=MODELS_DIR):
