@@ -78,7 +78,11 @@ def inspect(folder):
             print("\nLabel counts:")
             print(df[LABEL_COLUMN].value_counts().to_string())
         if TIME_COLUMN in df.columns:
-            print("\nSample timestamps:", list(df[TIME_COLUMN].dropna().iloc[[0, len(df) // 2, -1]]))
+            stamps = df[TIME_COLUMN].dropna()          # skip blank timestamps
+            print(f"\nBlank timestamps: {len(df) - len(stamps)} of {len(df)}")
+            if len(stamps):
+                print("Sample timestamps:", [stamps.iloc[0], stamps.iloc[len(stamps) // 2],
+                                             stamps.iloc[-1]])
         else:
             print(f"\nNo '{TIME_COLUMN}' column: row order will be used as the time order.")
 
