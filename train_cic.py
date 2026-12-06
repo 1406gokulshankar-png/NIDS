@@ -18,6 +18,7 @@ import argparse
 import os
 import sys
 import time
+import traceback
 
 import joblib
 import numpy as np
@@ -87,17 +88,23 @@ def attack_flags(kind, model, X):
 
 
 def print_report(title, truth, predicted, labels):
-    """Per-class precision / recall and the confusion matrix."""
+    """Per-class precision / recall and the confusion matrix.
+    If something goes wrong, the full error is printed and the run carries on."""
     print("\n" + "=" * 70)
     print(title)
     print("=" * 70)
-    present = [c for c in labels if c in set(truth) | set(predicted)]
-    print(classification_report(truth, predicted, labels=present, digits=3, zero_division=0))
-    matrix = pd.DataFrame(confusion_matrix(truth, predicted, labels=present),
-                          index=[f"true {c}" for c in present],
-                          columns=[f"pred {c}" for c in present])
-    print("Confusion matrix:")
-    print(matrix.to_string())
+    try:
+        truth, predicted = [str(x) for x in truth], [str(x) for x in predicted]
+        present = [c for c in labels if c in set(truth) | set(predicted)]
+        print(classification_report(truth, predicted, labels=present, digits=3, zero_division=0))
+        matrix = pd.DataFrame(confusion_matrix(truth, predicted, labels=present),
+                              index=[f"true {c}" for c in present],
+                              columns=[f"pred {c}" for c in present])
+        print("Confusion matrix:")
+        print(matrix.to_string())
+    except Exception:
+        print("THIS REPORT FAILED. Please send this error text:")
+        traceback.print_exc(file=sys.stdout)
 
 
 def detection_table(test, flags):
@@ -118,6 +125,9 @@ def main():
     parser.add_argument("--data", default=DEFAULT_FOLDER, help="folder with the CSV files")
     parser.add_argument("--models", default=os.path.join(BASE_DIR, "models"),
                         help="folder to save the models in")
+    parser.add_argument("--eval-only", action="store_true",
+                        help="do not train: load the saved cic_*.joblib files and only print "
+                             "the results (use this if the report step crashed)")
     args = parser.parse_args()
     os.makedirs(args.models, exist_ok=True)
 
@@ -127,47 +137,59 @@ def main():
     table, features = load_cic(args.data)
     train, test = time_split(table)
     del table
-    full_train_rows = len(train)
-    train = cap_rows(train)
-    print(f"\nTraining rows: {len(train)} (capped from {full_train_rows}) | Test rows: {len(test)}")
-    print("Held-out (novel) test rows:", int(test["is_novel"].sum()))
-    for category in CATEGORIES:
-        n = int((train["category"] == category).sum())
-        if n < 100:
-            print(f"WARNING: only {n} training rows for {category}; its scores are not reliable.")
 
-    # Learn the preprocessing from TRAIN only, save it, and reuse it unchanged
-    bundle = fit_cic_preprocessor(train[features])
-    X_train = transform_cic(train[features], bundle)
-    X_test = transform_cic(test[features], bundle)
-    y_train = train["is_attack"]
+    if args.eval_only:
+        print("--eval-only: loading the saved models, nothing is trained.")
+        bundle = joblib.load(path("cic_preprocessor.joblib"))
+        if bundle["feature_order"] != features:
+            raise SystemExit("The saved preprocessor does not match these CSV files.")
+        X_test = transform_cic(test[features], bundle)
+        saved = joblib.load(path("cic_best_model.joblib"))
+        best_name, best_kind, best_model = saved["name"], saved["kind"], saved["model"]
+        iso = joblib.load(path("cic_isolation_forest.joblib"))
+        cat_model = joblib.load(path("cic_category_model.joblib"))
+    else:
+        full_train_rows = len(train)
+        train = cap_rows(train)
+        print(f"\nTraining rows: {len(train)} (capped from {full_train_rows}) | Test rows: {len(test)}")
+        print("Held-out (novel) test rows:", int(test["is_novel"].sum()))
+        for category in CATEGORIES:
+            n = int((train["category"] == category).sum())
+            if n < 100:
+                print(f"WARNING: only {n} training rows for {category}; its scores are not reliable.")
 
-    # A reference sample of scaled training rows (used to turn raw anomaly values into scores)
-    bundle["reference"] = X_train.sample(n=min(5000, len(X_train)), random_state=0)
-    save_cic_preprocessor(bundle, path("cic_preprocessor.joblib"))
+        # Learn the preprocessing from TRAIN only, save it, and reuse it unchanged
+        bundle = fit_cic_preprocessor(train[features])
+        X_train = transform_cic(train[features], bundle)
+        X_test = transform_cic(test[features], bundle)
+        y_train = train["is_attack"]
 
-    # ---- Layer 1: pick the model on a validation slice of TRAIN, never on the test set ----
-    fit, valid = split_validation(train)
-    scores = {}
-    for name in ("Isolation Forest", "Random Forest", "One-Class SVM"):
-        print(f"Trying {name}...")
-        start = time.time()
-        kind, model = fit_layer1(name, X_train[fit], y_train[fit])
-        scores[name] = f1_score(y_train[valid], attack_flags(kind, model, X_train[valid]),
-                                zero_division=0)
-        print(f"  validation F1 {scores[name]:.4f}  ({time.time() - start:.1f} s)")
-    best_name = max(scores, key=scores.get)
-    print("Best Layer 1 model:", best_name)
+        # A reference sample of scaled training rows (used to turn raw anomaly values into scores)
+        bundle["reference"] = X_train.sample(n=min(5000, len(X_train)), random_state=0)
+        save_cic_preprocessor(bundle, path("cic_preprocessor.joblib"))
 
-    best_kind, best_model = fit_layer1(best_name, X_train, y_train)      # refit on all of train
-    _, iso = fit_layer1("Isolation Forest", X_train, y_train)
-    print("Training the category model...")
-    cat_model = new_forest().fit(X_train, train["category"])
+        # ---- Layer 1: pick the model on a validation slice of TRAIN, never on the test set ----
+        fit, valid = split_validation(train)
+        scores = {}
+        for name in ("Isolation Forest", "Random Forest", "One-Class SVM"):
+            print(f"Trying {name}...")
+            start = time.time()
+            kind, model = fit_layer1(name, X_train[fit], y_train[fit])
+            scores[name] = f1_score(y_train[valid], attack_flags(kind, model, X_train[valid]),
+                                    zero_division=0)
+            print(f"  validation F1 {scores[name]:.4f}  ({time.time() - start:.1f} s)")
+        best_name = max(scores, key=scores.get)
+        print("Best Layer 1 model:", best_name)
 
-    joblib.dump({"name": best_name, "kind": best_kind, "model": best_model},
-                path("cic_best_model.joblib"), compress=3)
-    joblib.dump(iso, path("cic_isolation_forest.joblib"), compress=3)
-    joblib.dump(cat_model, path("cic_category_model.joblib"), compress=3)
+        best_kind, best_model = fit_layer1(best_name, X_train, y_train)      # refit on all of train
+        _, iso = fit_layer1("Isolation Forest", X_train, y_train)
+        print("Training the category model...")
+        cat_model = new_forest().fit(X_train, train["category"])
+
+        joblib.dump({"name": best_name, "kind": best_kind, "model": best_model},
+                    path("cic_best_model.joblib"), compress=3)
+        joblib.dump(iso, path("cic_isolation_forest.joblib"), compress=3)
+        joblib.dump(cat_model, path("cic_category_model.joblib"), compress=3)
 
     # ---- Results on the test set ----
     names = {0: "Normal", 1: "Attack"}
