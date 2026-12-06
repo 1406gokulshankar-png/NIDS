@@ -285,6 +285,11 @@
         <div id="eval-body"></div>
       </article>
 
+      <article class="card" id="cmp-card">
+        <div class="card-head"><div><h3>ML vs Suricata</h3><div class="sub" id="cmp-sub">Loading…</div></div></div>
+        <div class="mini-stats" id="cmp-body"></div>
+      </article>
+
       <article class="card" id="drift-card">
         <div class="card-head">
           <div><h3>Concept drift monitor</h3><div class="sub">Does today's traffic still look like the training data?</div></div>
@@ -909,6 +914,20 @@
         (novel ? '<table class="mini"><thead><tr><th>Unseen attack</th><th>Detected</th></tr></thead><tbody>' + novel + "</tbody></table>" : "");
     }
 
+    // =====================  Phase 4: ML vs Suricata  =====================
+    async function loadComparison() {
+      const r = await api("/api/comparison");
+      if (!r.ok) return;
+      const d = r.data;
+      $("cmp-sub").textContent = d.suricata_alerts === 0
+        ? "No Suricata alerts yet (optional: run suricata_ingest.py)"
+        : "Same source and destination within " + d.window_seconds + " seconds";
+      $("cmp-body").innerHTML =
+        "<div><b>" + fmt(d.both_agree) + "</b><span>Both agree</span></div>" +
+        "<div><b>" + fmt(d.ml_only) + "</b><span>ML only</span></div>" +
+        "<div><b>" + fmt(d.suricata_only) + "</b><span>Suricata only</span></div>";
+    }
+
     // =====================  Model health: drift  =====================
     async function loadDrift() {
       const badge = $("drift-status"), message = $("drift-message"), button = $("drift-refresh");
@@ -1010,7 +1029,7 @@
     async function refresh(force) {
       if (refreshing && !force) return;
       refreshing = true;
-      const results = await Promise.allSettled([loadStats(), loadAlerts(), loadEvaluation(), loadRetrainStatus()]);
+      const results = await Promise.allSettled([loadStats(), loadAlerts(), loadEvaluation(), loadComparison(), loadRetrainStatus()]);
       refreshing = false;
       const ok = results[0].status === "fulfilled" && results[1].status === "fulfilled";
       $("live").classList.toggle("offline", !ok);

@@ -28,6 +28,7 @@ from sklearn.metrics import classification_report, confusion_matrix, f1_score
 from sklearn.svm import OneClassSVM
 
 from attack_mapping import CATEGORIES
+from detector import LAYER2_MIN_SCORE, make_scaler
 from data_loader_cic import DEFAULT_FOLDER, load_cic, time_split
 from preprocess import fit_cic_preprocessor, transform_cic, save_cic_preprocessor
 
@@ -194,7 +195,17 @@ def main():
     # ---- Results on the test set ----
     names = {0: "Normal", 1: "Attack"}
     layer1 = attack_flags(best_kind, best_model, X_test)
-    layer2 = attack_flags("anomaly", iso, X_test)
+    layer2_all = attack_flags("anomaly", iso, X_test)
+    # Same rule as detector.py: Layer 2 must be strange enough to count
+    iso_score = make_scaler(iso, bundle["reference"])(-iso.score_samples(X_test))
+    layer2 = (layer2_all & (iso_score >= LAYER2_MIN_SCORE)).astype(int)
+    print(f"\nLayer 2 only counts when its score is >= {LAYER2_MIN_SCORE} (LAYER2_MIN_SCORE in detector.py).")
+    is_normal = (test["category"] == "Normal").to_numpy()
+    print("Layer 2 strictness (false alarms on normal traffic / attacks Layer 1 missed that it catches):")
+    for cut in (0.5, 0.7, 0.8, 0.9, 0.95):
+        on = layer2_all & (iso_score >= cut)
+        print(f"  min score {cut:.2f}: false alarms {int((on & is_normal).sum()):>7} | "
+              f"extra attacks {int((on & ~is_normal & (layer1 == 0)).sum()):>6}")
     for title, flags in ((f"LAYER 1 ({best_name}) on the test set", layer1),
                          ("LAYER 2 (Isolation Forest) on the test set", layer2),
                          ("BOTH LAYERS together (what raises an alert)", layer1 | layer2)):

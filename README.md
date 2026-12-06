@@ -189,6 +189,7 @@ nothing is run; even with `ENFORCE = True` only documentation test ranges can be
 | `GET /api/alerts/<id>/explain` | SHAP explanation |
 | `GET /api/alerts/<id>/report` | Incident report (`?refresh=1` writes a new one) |
 | `GET /api/evaluation` | Unseen-attack evaluation numbers |
+| `GET /api/comparison` | Phase 4: counts of "Both agree" / "ML only" / "Suricata only" |
 | `GET /api/drift` | Concept drift report (`?last=N` uses the newest N rows) |
 | `POST /api/retrain`, `GET /api/retrain/status` | Start and follow a feedback retrain |
 
@@ -224,6 +225,9 @@ python test_feedback.py
 python test_report.py
 python test_response.py
 ```
+
+The newer tests use pytest (`pip install pytest`, then `python -m pytest -q`): `test_cic.py`,
+`test_to_model_row.py`, `test_dedup.py`, `test_never_block.py`, `test_eval_pcap.py`, `test_suricata.py`.
 
 Each prints `all checks passed`. None of them needs the internet, an API key or administrator rights.
 
@@ -262,6 +266,10 @@ Explain and Report work for CIC alerts too. Drift and feedback retraining remain
 * Test rows of a known attack come from the same attack session as its training rows, so
   "known" scores are optimistic.
 * U2R has very few examples; do not rely on its scores.
+* **Layer 2 (Isolation Forest) is strict by default** (`LAYER2_MIN_SCORE = 0.9` in `detector.py`). On the real
+  test set, Layer 2 at its old setting added about 30 detections but over 13,000 false alarms. After changing
+  the value, run `python train_cic.py --eval-only` to see the table of false alarms against extra detections.
+  Use 0.5 for the old behaviour, or above 1.0 to switch Layer 2 off.
 * Researchers have reported labelling and flow-construction errors in the original release.
 * `Destination Port` can act as a shortcut: the model may learn which ports the lab attacks used.
 
@@ -323,6 +331,33 @@ attack windows detected and the false alarms on benign windows. Nothing is writt
 * Time labels are made by hand, and a few windows are far too few for a reliable rate.
 * A small lab with two machines is much simpler than a real network.
 
+## Phase 4: Suricata second opinion (optional)
+
+Suricata is a separate, rule-based detector. If you run it on the same traffic, you can compare it
+with the ML alerts. This part is optional: without Suricata the dashboard card just says there are no
+Suricata alerts.
+
+```
+python suricata_ingest.py --file /path/to/eve.json            # read it once
+python suricata_ingest.py --file /path/to/eve.json --follow   # keep reading new alerts
+```
+
+The file `eve.json` is in Suricata's log folder (the place depends on how you installed it). Only lines with
+`event_type: alert` are saved, into the `suricata_alerts` table (timestamp, src_ip, dst_ip, signature, severity).
+Reading the same file twice does not create duplicates.
+
+An ML alert and a Suricata alert **agree** when they have the same source and destination addresses and happen
+within 30 seconds of each other (`correlation.py`). The dashboard card "ML vs Suricata" (and `GET /api/comparison`)
+shows three counts: **Both agree**, **ML only** (no matching Suricata alert) and **Suricata only**. ML alerts without real
+addresses, such as NSL-KDD replay alerts, are left out.
+
+### Limitations of the comparison
+
+* "Both agree" counts ML alerts that have a match, while "Suricata only" counts Suricata alerts, so the numbers are not a strict pair count.
+* Only the newest 2,000 alerts of each kind are compared.
+* Disagreement does not say who is right. Suricata knows its rules and misses new attacks; the ML models can flag odd but harmless traffic.
+* The ingest code was tested with sample `eve.json` lines, not with a running Suricata. Check it against your own `eve.json` first.
+
 ## Limitations
 
 * **Old, simulated data.** NSL-KDD descends from 1990s-era traffic and does not look like modern encrypted or cloud traffic.
@@ -340,7 +375,7 @@ attack windows detected and the false alarms on benign windows. Nothing is writt
 
 ## Future work
 
-* Retrain on a modern dataset (e.g. CIC-IDS2017) and capture live flows (e.g. Zeek or CICFlowMeter)
+* Test live capture on more networks and retrain on traffic from your own network
 * Reduce false alarms and group related alerts into incidents
 * Login, roles and an audit log; a production database
 * Block expiry and a real firewall integration with strict safeguards

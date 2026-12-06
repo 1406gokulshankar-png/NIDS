@@ -84,6 +84,26 @@ class ReplayLog(db.Model):
     flagged = db.Column(db.Boolean, default=False)           # did this row raise an alert?
 
 
+class SuricataAlert(db.Model):
+    """One row = one alert that Suricata wrote to its eve.json file (Phase 4).
+    Suricata is a separate, rule-based detector. We keep its alerts only to compare
+    them with ours."""
+    __tablename__ = "suricata_alerts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    timestamp = db.Column(db.DateTime, nullable=False, index=True)   # UTC, no time zone
+    src_ip = db.Column(db.String(45))
+    dst_ip = db.Column(db.String(45))
+    signature = db.Column(db.String(300))        # e.g. "ET SCAN Nmap Scripting Engine"
+    severity = db.Column(db.Integer)             # Suricata: 1 = high ... 3 = low
+    # Same event read twice must not be saved twice (see suricata_ingest.py)
+    event_key = db.Column(db.String(300), unique=True, nullable=False)
+
+    def to_dict(self):
+        return {"id": self.id, "timestamp": self.timestamp.isoformat(), "src_ip": self.src_ip,
+                "dst_ip": self.dst_ip, "signature": self.signature, "severity": self.severity}
+
+
 def upgrade_database():
     """db.create_all() never changes an existing table, so add any new columns here.
     (Call inside a Flask app context.) Old alerts are kept."""

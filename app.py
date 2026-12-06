@@ -6,6 +6,7 @@ from flask import Flask, jsonify, render_template, request, redirect, url_for
 from sqlalchemy import func
 from database import db, Alert, ReplayLog, upgrade_database
 from evaluation import load_evaluation
+from correlation import comparison
 
 # Folder where this file lives (so the database always ends up in the project root)
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -209,6 +210,11 @@ def create_app():
         if data is None:
             return jsonify({"error": "No evaluation yet. Run replay.py first."}), 404
         return jsonify(data)
+
+    # ---- Phase 4: how often do our ML alerts and Suricata's alerts agree? ----
+    @app.route("/api/comparison")
+    def api_comparison():
+        return jsonify(comparison())
 
     # ---- Feature 2: concept drift report.
     #      Optional: /api/drift?last=500 uses only the newest 500 replayed rows ----

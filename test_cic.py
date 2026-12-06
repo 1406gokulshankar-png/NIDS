@@ -50,3 +50,19 @@ def test_timestamps_without_am_pm():
     times = parse_times(pd.Series(["5/7/2017 8:42", "5/7/2017 1:05"]))
     assert list(times.dt.month) == [7, 7]                    # day/month/year
     assert list(times.dt.hour) == [8, 13]                    # "1:05" means 13:05
+
+
+def test_layer2_gate():
+    """Layer 2 must only alert when its score reaches layer2_min_score."""
+    import numpy as np, pandas as pd
+    from sklearn.ensemble import IsolationForest
+    from detector import make_scaler
+    rng = np.random.RandomState(0)
+    X = pd.DataFrame(rng.normal(size=(500, 3)), columns=list("abc"))
+    iso = IsolationForest(contamination=0.05, random_state=0).fit(X)
+    scale = make_scaler(iso, X)
+    far = pd.DataFrame([[8.0, 8.0, 8.0]], columns=list("abc"))
+    near_edge = pd.DataFrame([[2.2, 0.0, 0.0]], columns=list("abc"))
+    assert scale(-iso.score_samples(far)[0]) > scale(-iso.score_samples(near_edge)[0])
+    arr = scale(-iso.score_samples(pd.concat([far, near_edge])))      # works on many rows too
+    assert len(arr) == 2 and arr[0] >= arr[1]

@@ -10,6 +10,13 @@ import numpy as np
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 
+# Layer 2 (Isolation Forest) only raises an alert when its score is at least this high.
+# Scores run from 0.5 (just past the model's alarm line) to 1.0 (very strange).
+# On the real CIC-IDS2017 test set, Layer 2 at 0.5 caught almost nothing extra but caused
+# most of the false alarms, so the default is strict. Use 0.5 for the old behaviour,
+# or 1.1 to switch Layer 2 off. train_cic.py --eval-only prints a table to help you choose.
+LAYER2_MIN_SCORE = 0.9
+
 
 def model_paths(prefix="", folder=MODELS_DIR):
     """The three model files. prefix is "" for NSL-KDD and "cic_" for CIC-IDS2017."""
@@ -34,14 +41,17 @@ def make_scaler(model, X_reference):
 
     def scale(raw):
         s = (raw - threshold) / (top - threshold)      # 0 at threshold, 1 at "top"
-        return float(0.5 + 0.5 * min(max(s, 0.0), 1.0))
+        value = 0.5 + 0.5 * np.clip(s, 0.0, 1.0)       # works for one number or many
+        return float(value) if np.ndim(value) == 0 else value
     return scale
 
 
 class Detector:
     """Loads the three models once, then checks rows one at a time."""
 
-    def __init__(self, X_reference, prefix="", folder=MODELS_DIR):
+    def __init__(self, X_reference, prefix="", folder=MODELS_DIR,
+                 layer2_min_score=LAYER2_MIN_SCORE):
+        self.layer2_min_score = layer2_min_score
         best_path, iso_path, cat_path = model_paths(prefix, folder)
         saved = joblib.load(best_path)
         self.best_name = saved["name"]
@@ -77,7 +87,10 @@ class Detector:
             return category, score
 
         # --- Layer 2: Isolation Forest looks for anything strange ---
+        # It must be strange enough (score >= layer2_min_score) to raise an alert.
         if self.iso.predict(row)[0] == -1:
-            return "Unknown", self.iso_scale(-self.iso.score_samples(row)[0])
+            score = self.iso_scale(-self.iso.score_samples(row)[0])
+            if score >= self.layer2_min_score:
+                return "Unknown", score
 
         return None                            # looks normal, no alert
